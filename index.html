@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>キャラリンク</title>
+<meta name="theme-color" content="#1b1f2e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="キャラリンク">
+<style>
+:root{--bg:#1b1f2e;--card:#262c42;--ac:#5b7cff;--ok:#3ecf8e;--warn:#ffb84d;--bad:#e5566d;--tx:#eef}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font-family:-apple-system,system-ui,"Hiragino Sans",sans-serif;overscroll-behavior:none}
+body{display:flex;flex-direction:column;gap:10px;height:100dvh;padding:calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 10px) calc(env(safe-area-inset-left) + 12px);overflow:hidden}
+#top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:18px}
+#pill{padding:8px 14px;border-radius:999px;background:var(--card);font-weight:700}
+#pill.wait{color:#aab}#pill.conn{color:var(--warn)}#pill.send{color:var(--ok)}#pill.re{color:var(--bad)}
+#fps{font-variant-numeric:tabular-nums;color:#aab}
+#main{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
+#stage{flex:1;min-height:0;position:relative;border-radius:16px;background:#000;overflow:hidden}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#face{position:absolute;left:10px;top:10px;padding:4px 10px;border-radius:8px;background:rgba(0,0,0,.55);font-size:15px}
+#side{display:flex;flex-direction:column;gap:10px}
+#setup{background:var(--card);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}
+#setup label{font-size:16px;color:#aab}
+#code{font-size:34px;letter-spacing:.3em;text-align:center;text-transform:uppercase;padding:10px;border-radius:12px;border:2px solid #3a4260;background:#12151f;color:var(--tx);width:100%;font-family:ui-monospace,Menlo,monospace}
+button{font-size:20px;font-weight:700;min-height:56px;padding:0 18px;border:0;border-radius:14px;background:var(--ac);color:#fff;font-family:inherit}
+button:active{filter:brightness(.85)}button:disabled{opacity:.4}
+button.sub{background:#343b57}button.stop{background:var(--bad)}button.on{background:#2f6f55}
+#ctrl{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#ctrl .wide{grid-column:1/3}
+#msg{font-size:16px;line-height:1.5;color:var(--warn);min-height:1.5em;white-space:pre-line}
+#a2hs{display:none;background:#3a3250;border-radius:14px;padding:12px 14px;font-size:16px;line-height:1.6}
+#a2hs b{color:#fff}
+.run #setup{display:none}.idle #ctrl{display:none}.idle #stage{display:none}.idle #main{justify-content:center}
+@media (orientation:landscape){
+  #main{flex-direction:row}#side{width:min(42%,320px);justify-content:center;overflow:auto}
+  .idle #main{justify-content:center}
+}
+</style></head>
+<body class="idle">
+<div id="top"><span id="pill" class="wait">待機</span><span id="fps"></span></div>
+<div id="main">
+  <div id="stage"><video id="v" playsinline muted autoplay></video><div id="face"></div></div>
+  <div id="side">
+    <div id="a2hs">ホーム画面に追加すると、アプリとして全画面で使えます。<br>Safari 下の <b>共有ボタン(□↑)</b> → <b>「ホーム画面に追加」</b> → 追加</div>
+    <div id="setup">
+      <label for="code">PC の画面に出ている接続コード(6桁)</label>
+      <input id="code" maxlength="6" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="ABC234">
+      <button id="go">開始</button>
+    </div>
+    <div id="ctrl">
+      <button id="flip" class="sub">カメラ切替</button>
+      <button id="wake" class="sub on">画面を消さない：入</button>
+      <button id="stop" class="stop wide">停止</button>
+    </div>
+    <div id="msg"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script type="module">
+// 検出は phone/phone.html と同じ(MediaPipe tasks-vision 0.10.14、move.js と同じ版・同じモデル)。送り先だけ PeerJS(WebRTC データチャネル)に替えた
+const MP_VER = '0.10.14', MP_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MP_VER}`;
+const FACE_MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const POSE_MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+const PEER_PREFIX = 'charalink-';                     // PC 側(move.js)と同じ
+const OKCHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';  // 紛らわしい I O 0 1 を除く
+const BS = ['jawOpen','mouthFunnel','mouthPucker','mouthStretchLeft','mouthStretchRight','mouthSmileLeft','mouthSmileRight','mouthFrownLeft','mouthFrownRight',
+  'browDownLeft','browDownRight','browInnerUp','browOuterUpLeft','browOuterUpRight','eyeBlinkLeft','eyeBlinkRight',
+  'eyeLookOutRight','eyeLookInLeft','eyeLookInRight','eyeLookOutLeft','eyeLookUpLeft','eyeLookUpRight','eyeLookDownLeft','eyeLookDownRight'];
+const POSE_IDS = [11,12,13,14,15,16];
+const FAKE = new URLSearchParams(location.search).get('fake') === '1';   // 検証用：偽フレームを送る(MediaPipe は読まない)
+const $ = (s) => document.querySelector(s), v = $('#v');
+const r4 = (x) => Math.round(x * 1e4) / 1e4, r3 = (x) => Math.round(x * 1e3) / 1e3;
+let face = null, pose = null, stream = null, raf = 0, running = false, facing = 'user', wake = null, wakeWant = true;
+let n = 0, lastT = -1, sent = 0, t0 = 0, lastFace = false, fpsShown = 0;
+let peer = null, conn = null, code = '', cstate = 'wait', dialTimer = 0, fakeT = 0;
+
+const msg = (t) => { $('#msg').textContent = t || ''; };
+function setState(s) {   // wait / conn / send / re
+  cstate = s; const p = $('#pill');
+  p.className = s; p.textContent = { wait: '待機', conn: '接続中…', send: '送信中', re: '切断→再接続中' }[s];
+}
+const cleanCode = (s) => (s || '').toUpperCase().split('').filter((c) => OKCHARS.includes(c)).join('').slice(0, 6);
+
+// ---------- 起動時：#c=XXXXXX から自動入力、ホーム画面への追加案内 ----------
+{ const m = location.hash.match(/c=([A-Za-z0-9]+)/); if (m) $('#code').value = cleanCode(m[1]); }
+$('#code').addEventListener('input', (e) => { e.target.value = cleanCode(e.target.value); });
+if (!(navigator.standalone || matchMedia('(display-mode: standalone)').matches)) $('#a2hs').style.display = 'block';
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+const offlineCheck = () => { if (!navigator.onLine) msg('オフラインです。このアプリはネットに繋がっていないと動きません(顔認識とPCとの接続にネットが要ります)'); else if ($('#msg').textContent.startsWith('オフライン')) msg(''); };
+addEventListener('online', offlineCheck); addEventListener('offline', offlineCheck); offlineCheck();
+
+// ---------- PeerJS(PC へ直結。映像は送らず数値だけ) ----------
+function ensurePeer() {
+  if (peer && !peer.destroyed) return;
+  if (!window.Peer) { msg('通信部品(PeerJS)を読み込めません。ネット接続を確認して開き直してください'); setState('re'); return; }
+  peer = new window.Peer();
+  peer.on('open', () => dial());
+  peer.on('disconnected', () => { if (running && peer && !peer.destroyed) setTimeout(() => { try { peer.reconnect(); } catch (e) {} }, 1000); });
+  peer.on('error', (er) => {
+    if (!running) return;
+    if (er.type === 'peer-unavailable') { setState('re'); msg('PC が見つかりません。PC の画面のコードを確かめてください(再試行中)'); scheduleDial(2000); }
+    else if (['network', 'server-error', 'socket-error', 'socket-closed', 'webrtc'].includes(er.type)) { setState('re'); msg('通信サーバーに繋がりません(再試行中)'); scheduleDial(3000); }
+    else { setState('re'); msg('通信エラー：' + er.type); scheduleDial(3000); }
+  });
+}
+function scheduleDial(ms) { clearTimeout(dialTimer); dialTimer = setTimeout(dial, ms); }
+function dial() {
+  clearTimeout(dialTimer); if (!running) return;
+  if (conn && conn.open) return;
+  if (!peer || peer.destroyed) { ensurePeer(); return; }
+  if (peer.disconnected) { try { peer.reconnect(); } catch (e) {} scheduleDial(2000); return; }
+  if (!peer.open) return;                       // open イベントで dial し直す
+  if (conn) { try { conn.close(); } catch (e) {} }
+  if (cstate !== 're') setState('conn');
+  const c = peer.connect(PEER_PREFIX + code, { serialization: 'json', reliable: true });
+  conn = c;
+  const giveUp = setTimeout(() => { if (conn === c && !c.open) { try { c.close(); } catch (e) {} scheduleDial(1500); } }, 9000);
+  c.on('open', () => { clearTimeout(giveUp); if (conn !== c) return; setState('send'); msg(''); });
+  c.on('close', () => { clearTimeout(giveUp); if (conn === c && running) { setState('re'); scheduleDial(1500); } });
+  c.on('error', () => { clearTimeout(giveUp); if (conn === c && running) { setState('re'); scheduleDial(2000); } });
+}
+function sendFrame(o) {       // 最新だけ送る。詰まっていたら捨てる
+  if (!conn || !conn.open) return false;
+  const dc = conn.dataChannel; if (dc && dc.bufferedAmount > 50000) return false;
+  try { conn.send(o); return true; } catch (e) { return false; }
+}
+
+// ---------- カメラ ----------
+async function openCam() {
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: facing }, audio: false });
+  v.srcObject = stream; await v.play().catch(() => {});
+  v.style.transform = facing === 'user' ? 'scaleX(-1)' : 'none';     // プレビューだけ鏡。送るデータは生のまま
+}
+async function getWake() {
+  if (!wakeWant || wake) return;
+  try { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } catch (e) { wake = null; }
+}
+async function loadMP() {
+  if (face) return;
+  const mod = await import(`${MP_BASE}/vision_bundle.mjs`), vision = await mod.FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`);
+  const mk = async (cls, model, extra) => { for (const delegate of ['GPU', 'CPU']) { try { return await cls.createFromOptions(vision, { baseOptions: { modelAssetPath: model, delegate }, runningMode: 'VIDEO', ...extra }); } catch (e) { if (delegate === 'CPU') throw e; } } };
+  face = await mk(mod.FaceLandmarker, FACE_MODEL, { numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true });
+  try { pose = await mk(mod.PoseLandmarker, POSE_MODEL, { numPoses: 1 }); } catch (e) { pose = null; }
+}
+
+// ---------- 開始・停止(カメラはタップの中で開く) ----------
+async function start() {
+  code = cleanCode($('#code').value);
+  if (code.length !== 6) { msg('接続コードは6桁です。PC の画面を見て入力してください'); return; }
+  if (!navigator.onLine) { offlineCheck(); return; }
+  $('#go').disabled = true; msg('カメラを開いています…\n許可を求められたら「許可」を押してください');
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('カメラを使えません(https で開いていますか?)');
+    await openCam();                                  // 必ず最初に(タップ直後)。読み込みを待つとiOSでは許可が出ないことがある
+    document.body.className = 'run';
+    if (!FAKE) { msg('顔認識モデルを読み込み中…(初回は数秒〜十数秒)'); await loadMP(); }
+    running = true; n = 0; sent = 0; t0 = performance.now(); setState('conn'); msg('');
+    try { history.replaceState(null, '', location.pathname + location.search + '#c=' + code); } catch (e) {}
+    ensurePeer(); if (peer && peer.open) dial();
+    getWake(); loop();
+  } catch (e) {
+    const name = e && e.name;
+    msg(name === 'NotAllowedError' ? 'カメラが許可されていません。iPhone の設定 → Safari(またはこのアプリ)→ カメラ で許可してください' : 'エラー：' + (e && e.message || e));
+    teardown(); document.body.className = 'idle'; $('#go').disabled = false;
+  }
+}
+function teardown() {
+  running = false; cancelAnimationFrame(raf); clearTimeout(dialTimer); 
+  if (conn) { try { conn.close(); } catch (e) {} } conn = null;
+  if (peer) { try { peer.destroy(); } catch (e) {} } peer = null;
+  if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; v.srcObject = null;
+  if (wake) { wake.release().catch(() => {}); wake = null; }
+  setState('wait'); $('#fps').textContent = '';
+}
+function stop() { teardown(); document.body.className = 'idle'; $('#go').disabled = false; $('#face').textContent = ''; msg('停止しました'); }
+
+// ---------- 検出ループ ----------
+function fakeFrame() {   // 検証用：顎の開閉と頭の左右回転
+  const t = performance.now() / 1000, a = 0.5 * Math.sin(t * 2), c = Math.cos(a), s = Math.sin(a);
+  return { type: 'track', bs: { jawOpen: r3(0.5 + 0.5 * Math.sin(t * 3)), eyeBlinkLeft: 0, eyeBlinkRight: 0 }, matrix: [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, -40, 1], pose: null, vw: 640, vh: 480, fake: 1 };
+}
+function loop() {
+  if (!running) return; raf = requestAnimationFrame(loop);
+  if (v.readyState < 2 || v.currentTime === lastT) { if (!FAKE) return; }
+  lastT = v.currentTime; n++;
+  const ts = performance.now();
+  try {
+    if (FAKE) { if (ts - fakeT >= 33 && sendFrame(fakeFrame())) { sent++; fakeT = ts; } lastFace = true; }
+    else {
+      const fr = face.detectForVideo(v, ts); lastFace = !!(fr.faceBlendshapes && fr.faceBlendshapes.length);
+      if (lastFace) {
+        let p = null;
+        if (pose && n % 2 === 0) { const pr = pose.detectForVideo(v, ts + 0.001); if (pr.landmarks && pr.landmarks[0]) { const lm = pr.landmarks[0]; p = []; for (let i = 0; i <= 16; i++) { const q = lm[i]; p.push(POSE_IDS.includes(i) ? { x: r4(q.x), y: r4(q.y), z: r4(q.z), visibility: r3(q.visibility ?? 1) } : null); } } }
+        const bs = {}; for (const c of fr.faceBlendshapes[0].categories) if (BS.includes(c.categoryName)) bs[c.categoryName] = r3(c.score);
+        const m = fr.facialTransformationMatrixes && fr.facialTransformationMatrixes[0];
+        if (sendFrame({ type: 'track', bs, matrix: m ? Array.from(m.data, r4) : null, pose: p, vw: v.videoWidth, vh: v.videoHeight })) sent++;
+      }
+    }
+  } catch (e) { msg('処理エラー：' + e.message); }
+  if (n % 15 === 0) {
+    const dt = performance.now() - t0; fpsShown = sent / (dt / 1000);
+    if (dt > 3000) { t0 = performance.now(); sent = 0; }
+    $('#fps').textContent = fpsShown.toFixed(0) + ' fps'; $('#face').textContent = lastFace ? '顔を認識中' : '顔が映っていません';
+  }
+}
+
+// ---------- ボタン・復帰 ----------
+$('#go').onclick = start; $('#stop').onclick = stop;
+$('#flip').onclick = async () => { facing = facing === 'user' ? 'environment' : 'user'; try { await openCam(); } catch (e) { msg('切替できません：' + e.message); } };
+$('#wake').onclick = () => {
+  wakeWant = !wakeWant; $('#wake').textContent = '画面を消さない：' + (wakeWant ? '入' : '切'); $('#wake').classList.toggle('on', wakeWant);
+  if (wakeWant) getWake(); else if (wake) { wake.release().catch(() => {}); wake = null; }
+};
+// バックグラウンドに回ると止まるので、戻ったらカメラ・Wake Lock・接続を自動で復帰
+document.addEventListener('visibilitychange', async () => {
+  if (!running || document.visibilityState !== 'visible') return;
+  try {
+    const tr = stream && stream.getVideoTracks()[0];
+    if (!tr || tr.readyState !== 'live' || v.paused) await openCam();
+  } catch (e) { msg('カメラを再開できません。停止→開始をやり直してください'); }
+  wake = null; getWake();
+  if (!conn || !conn.open) { setState('re'); scheduleDial(200); }
+  cancelAnimationFrame(raf); loop();
+});
+</script></body></html>
