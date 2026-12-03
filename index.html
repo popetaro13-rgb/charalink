@@ -49,7 +49,7 @@ button.sub{background:#343b57}button.stop{background:var(--bad)}button.on{backgr
     <div id="a2hs">ホーム画面に追加すると、アプリとして全画面で使えます。<br>Safari 下の <b>共有ボタン(□↑)</b> → <b>「ホーム画面に追加」</b> → 追加</div>
     <div id="setup">
       <label for="code">PC の画面に出ている接続コード(6桁)</label>
-      <input id="code" maxlength="6" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="ABC234">
+      <input id="code" type="text" lang="en" maxlength="12" inputmode="url" enterkeyhint="go" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="ABC234">
       <button id="go">開始</button>
     </div>
     <div id="ctrl">
@@ -89,7 +89,10 @@ const cleanCode = (s) => (s || '').toUpperCase().split('').filter((c) => OKCHARS
 
 // ---------- 起動時：#c=XXXXXX から自動入力、ホーム画面への追加案内 ----------
 { const m = location.hash.match(/c=([A-Za-z0-9]+)/); if (m) $('#code').value = cleanCode(m[1]); }
-$('#code').addEventListener('input', (e) => { e.target.value = cleanCode(e.target.value); });
+// 入力中は値を書き換えない（iPhone の日本語キーボードの変換中に書き換えると文字が増殖する）。
+// 整えるのは、入力欄を離れたときと「開始」を押したときだけ。
+$('#code').addEventListener('blur', (e) => { e.target.value = cleanCode(e.target.value); });
+$('#code').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
 if (!(navigator.standalone || matchMedia('(display-mode: standalone)').matches)) $('#a2hs').style.display = 'block';
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 const offlineCheck = () => { if (!navigator.onLine) msg('オフラインです。このアプリはネットに繋がっていないと動きません(顔認識とPCとの接続にネットが要ります)'); else if ($('#msg').textContent.startsWith('オフライン')) msg(''); };

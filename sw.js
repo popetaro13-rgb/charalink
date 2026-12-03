@@ -1,6 +1,6 @@
 // キャラリンク：アプリの殻だけをキャッシュする最小のサービスワーカー。
 // CDN(MediaPipe・PeerJS・モデル)は触らずネットワークへ素通し。版を上げると古いキャッシュを消す。
-const VER = 'charalink-v1';
+const VER = 'charalink-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './apple-touch-icon.png', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VER).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
